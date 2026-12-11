@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">Aegis Warp</string>
+    <string name="vpn_notification_channel_name">Aegis Warp Tunnel</string>
+    <string name="vpn_notification_channel_desc">Displays active encrypted VPN and DNS tunnel status</string>
+    <string name="vpn_notification_title_connected">Aegis Warp Active</string>
+    <string name="vpn_notification_title_connecting">Establishing Encrypted Tunnel…</string>
+    <string name="vpn_notification_action_disconnect">Disconnect</string>
+</resources>

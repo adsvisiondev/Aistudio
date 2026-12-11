@@ -1,0 +1,6 @@
+{
+  "name": "Aegis Warp",
+  "description": "Multi-protocol WARP & encrypted DNS VPN client with real DoH tunneling, regional anti-DPI optimization, endpoint latency scanning, and split tunneling.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
