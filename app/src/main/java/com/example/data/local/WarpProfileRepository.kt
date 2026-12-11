@@ -185,7 +185,7 @@ class WarpProfileRepository(
                 .mapNotNull { ri ->
                     val pkg = ri.activityInfo?.packageName ?: return@mapNotNull null
                     if (pkg == context.packageName) return@mapNotNull null
-                    val label = ri.loadLabel(pm)?.toString() ?: pkg
+                    val label = ri.loadLabel(pm).toString()
                     AppSplitInfo(
                         packageName = pkg,
                         appName = label,

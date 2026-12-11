@@ -289,6 +289,8 @@ data class VpnTelemetry(
     val activeProtocol: TunnelProtocol = TunnelProtocol.WARP_DOH,
     val activeRegionId: String = "global_auto",
     val activeMtu: Int = 1380,
+    val isFullTunnel: Boolean = true,
+    val isFailoverRunning: Boolean = false,
     val errorMessage: String? = null
 )
 

@@ -23,13 +23,14 @@ import com.example.model.TunnelState
 import com.example.model.VpnTelemetry
 import com.example.network.WarpNetworkEngine
 import com.example.vpn.AegisVpnService
+import com.example.vpn.AmneziaWarpController
 import com.example.vpn.VpnStateHolder
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -79,6 +80,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val prefsRepo = UserPreferencesRepository(application)
     private val db = AegisDatabase.getInstance(application)
     private val profileRepo = WarpProfileRepository(application, db.warpDao())
+    private val fullTunnelController = AmneziaWarpController(application)
 
     private val _transient = MutableStateFlow(TransientState())
 
@@ -143,16 +145,124 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startVpnTunnel() {
         val state = uiState.value
+        val protocol = state.activeProtocol
+
+        // Strict Zero-Leak DoH mode uses lightweight pure-Kotlin DoH TUN service;
+        // All WARP / AmneziaWG / MASQUE modes launch the real native full-device tunnel.
+        if (protocol == TunnelProtocol.DOH_STRICT) {
+            startDohOnlyService(state)
+            return
+        }
+
+        viewModelScope.launch {
+            // Stop DoH-only service if previously running
+            stopDohOnlyService()
+
+            var profile = state.activeProfile ?: profileRepo.activeProfile.first()
+            if (profile == null) {
+                VpnStateHolder.setConnecting(
+                    endpoint = "api.cloudflareclient.com",
+                    protocol = protocol,
+                    regionId = state.activeRegion.id,
+                    mtu = state.effectiveMtu,
+                    isFullTunnel = true
+                )
+                val regResult = WarpNetworkEngine.registerWarpDevice()
+                if (regResult.isSuccess) {
+                    val reg = regResult.getOrThrow()
+                    profileRepo.saveRegisteredWarpProfile(
+                        reg = reg,
+                        regionId = state.activeRegion.id,
+                        dohUrl = state.effectiveDohUrl
+                    )
+                    profile = profileRepo.activeProfile.first()
+                } else {
+                    val errMsg = regResult.exceptionOrNull()?.localizedMessage.orEmpty()
+                    val isFa = state.isPersian
+                    _transient.update {
+                        it.copy(
+                            statusBannerMessage = if (isFa) {
+                                "ثبت خودکار WARP در این شبکه مسدود است ($errMsg). به حالت تونل DoH ضدنشت سوئیچ شد."
+                            } else {
+                                "Auto WARP registration unreachable ($errMsg). Falling back to Encrypted DoH tunnel."
+                            }
+                        )
+                    }
+                    startDohOnlyService(state)
+                    return@launch
+                }
+            }
+
+            val active = profile ?: return@launch
+            val endpointOverride = state.settings.customEndpointHost.ifBlank {
+                state.activeRegion.candidateEndpoints.firstOrNull()
+            }
+
+            fullTunnelController.startFullTunnel(
+                profile = active,
+                region = state.activeRegion,
+                protocol = protocol,
+                dnsBootstrapIp = state.activeDohProvider.bootstrapIp,
+                mtu = state.effectiveMtu,
+                ipv6Guard = state.settings.ipv6GuardEnabled,
+                bypassedPackages = state.settings.bypassedPackages,
+                endpointHostOverride = endpointOverride,
+                onFailoverNeeded = {
+                    performEndpointFailover(active, state)
+                }
+            )
+            refreshNetworkTrace()
+        }
+    }
+
+    private suspend fun performEndpointFailover(
+        profile: WarpProfileEntity,
+        state: MainUiState
+    ) {
+        VpnStateHolder.setFailoverRunning(true)
+        val probeResults = WarpNetworkEngine.scanGlobalEndpoints()
+        _transient.update { it.copy(scanResults = probeResults) }
+
+        val currentHost = state.settings.customEndpointHost.ifBlank { profile.endpointHost }
+        val nextBest = probeResults.firstOrNull { it.isReachable && it.host != currentHost }
+        if (nextBest != null) {
+            prefsRepo.setCustomEndpointHost(nextBest.host)
+            fullTunnelController.startFullTunnel(
+                profile = profile,
+                region = state.activeRegion,
+                protocol = state.activeProtocol,
+                dnsBootstrapIp = state.activeDohProvider.bootstrapIp,
+                mtu = state.effectiveMtu,
+                ipv6Guard = state.settings.ipv6GuardEnabled,
+                bypassedPackages = state.settings.bypassedPackages,
+                endpointHostOverride = nextBest.host,
+                onFailoverNeeded = {}
+            )
+            val isFa = state.isPersian
+            _transient.update {
+                it.copy(
+                    statusBannerMessage = if (isFa) {
+                        "تغییر مسیر خودکار (Failover) به گره سریع‌تر ${nextBest.host} (${nextBest.latencyMs}ms)"
+                    } else {
+                        "Auto-failover switched to ${nextBest.host} (${nextBest.latencyMs}ms)"
+                    }
+                )
+            }
+        }
+        VpnStateHolder.setFailoverRunning(false)
+    }
+
+    private fun startDohOnlyService(state: MainUiState) {
         val app = getApplication<Application>()
         val endpointLabel = state.settings.customEndpointHost.ifBlank {
-            state.activeProfile?.endpointHost ?: state.activeDohProvider.bootstrapIp
+            state.activeDohProvider.bootstrapIp
         }
         val intent = Intent(app, AegisVpnService::class.java).apply {
             action = AegisVpnService.ACTION_START
             putExtra(AegisVpnService.EXTRA_DOH_URL, state.effectiveDohUrl)
             putExtra(AegisVpnService.EXTRA_BOOTSTRAP_IP, state.activeDohProvider.bootstrapIp)
             putExtra(AegisVpnService.EXTRA_ENDPOINT_LABEL, endpointLabel)
-            putExtra(AegisVpnService.EXTRA_PROTOCOL_ID, state.activeProtocol.id)
+            putExtra(AegisVpnService.EXTRA_PROTOCOL_ID, TunnelProtocol.DOH_STRICT.id)
             putExtra(AegisVpnService.EXTRA_REGION_ID, state.activeRegion.id)
             putExtra(AegisVpnService.EXTRA_MTU, state.effectiveMtu)
             putExtra(AegisVpnService.EXTRA_IPV6_GUARD, state.settings.ipv6GuardEnabled)
@@ -167,6 +277,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             app.startService(intent)
         }
         refreshNetworkTrace()
+    }
+
+    private fun stopDohOnlyService() {
+        val app = getApplication<Application>()
+        val intent = Intent(app, AegisVpnService::class.java).apply {
+            action = AegisVpnService.ACTION_STOP
+        }
+        app.startService(intent)
     }
 
     fun stopVpnTunnel() {
@@ -187,11 +305,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        val app = getApplication<Application>()
-        val intent = Intent(app, AegisVpnService::class.java).apply {
-            action = AegisVpnService.ACTION_STOP
+        viewModelScope.launch {
+            fullTunnelController.stopFullTunnel()
+            stopDohOnlyService()
+            refreshNetworkTrace()
         }
-        app.startService(intent)
     }
 
     fun selectRegion(preset: RegionPreset) {
@@ -339,6 +457,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             profileRepo.activateProfile(profile.id)
             prefsRepo.setCustomEndpointHost(profile.endpointHost)
+            if (VpnStateHolder.telemetry.value.state == TunnelState.CONNECTED) {
+                startVpnTunnel()
+            }
         }
     }
 

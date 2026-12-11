@@ -145,15 +145,27 @@ fun ShieldDashboardScreen(
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = when (telemetry.state) {
-                            TunnelState.CONNECTED -> if (isFa) {
-                                "تونل رمزنگاری‌شده DoH و حفاظت ضدنشت فعال است"
-                            } else {
-                                "Encrypted DoH tunnel & anti-leak guard active"
+                            TunnelState.CONNECTED -> when {
+                                telemetry.isFailoverRunning -> if (isFa) {
+                                    "در حال یافتن گره سریع‌تر جایگزین..."
+                                } else {
+                                    "Auto-failover probing faster endpoint..."
+                                }
+                                telemetry.isFullTunnel -> if (isFa) {
+                                    "تونل کامل AmneziaWG/WARP (تمام ترافیک + DoH) فعال است"
+                                } else {
+                                    "Full-Device AmneziaWG/WARP Tunnel (0.0.0.0/0) active"
+                                }
+                                else -> if (isFa) {
+                                    "تونل رمزنگاری‌شده DoH و حفاظت ضدنشت فعال است"
+                                } else {
+                                    "Encrypted DoH tunnel & anti-leak guard active"
+                                }
                             }
                             TunnelState.CONNECTING -> if (isFa) {
-                                "در حال پیکربندی واسط TUN و گره امن..."
+                                "در حال پیکربندی تونل کامل، کلید WARP و گره امن..."
                             } else {
-                                "Configuring TUN interface & secure endpoint..."
+                                "Configuring full-device WARP tunnel & endpoint..."
                             }
                             TunnelState.ERROR -> telemetry.errorMessage ?: if (isFa) {
                                 "خطا در برقراری تونل"
@@ -161,9 +173,9 @@ fun ShieldDashboardScreen(
                                 "Tunnel error"
                             }
                             TunnelState.DISCONNECTED -> if (isFa) {
-                                "برای برقراری اتصال امن ضربه بزنید"
+                                "برای برقراری تونل کامل امن ضربه بزنید"
                             } else {
-                                "Tap the shield to establish secure tunnel"
+                                "Tap the shield to start full encrypted tunnel"
                             }
                         },
                         style = MaterialTheme.typography.bodyMedium,
@@ -173,6 +185,22 @@ fun ShieldDashboardScreen(
                             MaterialTheme.colorScheme.onSurfaceVariant
                         }
                     )
+                    if (!uiState.statusBannerMessage.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            border = BorderStroke(1.dp, ShieldEmerald.copy(alpha = 0.45f))
+                        ) {
+                            Text(
+                                text = uiState.statusBannerMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
                 }
             }
 
@@ -252,8 +280,16 @@ fun ShieldDashboardScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         TelemetryStatCard(
-                            label = if (isFa) "درخواست‌های DNS رمزنگاری‌شده" else "Encrypted DNS",
-                            value = telemetry.dnsQueriesResolved.toString(),
+                            label = if (telemetry.isFullTunnel) {
+                                if (isFa) "گره فعال تونل" else "Active Endpoint"
+                            } else {
+                                if (isFa) "درخواست‌های DNS رمزنگاری‌شده" else "Encrypted DNS"
+                            },
+                            value = if (telemetry.isFullTunnel) {
+                                telemetry.activeEndpoint
+                            } else {
+                                telemetry.dnsQueriesResolved.toString()
+                            },
                             icon = Icons.Filled.Dns,
                             accent = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.weight(1f)

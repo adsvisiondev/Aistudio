@@ -16,7 +16,8 @@ object VpnStateHolder {
         endpoint: String,
         protocol: TunnelProtocol,
         regionId: String,
-        mtu: Int
+        mtu: Int,
+        isFullTunnel: Boolean = true
     ) {
         _telemetry.update {
             it.copy(
@@ -25,6 +26,7 @@ object VpnStateHolder {
                 activeProtocol = protocol,
                 activeRegionId = regionId,
                 activeMtu = mtu,
+                isFullTunnel = isFullTunnel,
                 errorMessage = null
             )
         }
@@ -34,7 +36,8 @@ object VpnStateHolder {
         endpoint: String,
         protocol: TunnelProtocol,
         regionId: String,
-        mtu: Int
+        mtu: Int,
+        isFullTunnel: Boolean = false
     ) {
         _telemetry.value = VpnTelemetry(
             state = TunnelState.CONNECTED,
@@ -47,6 +50,8 @@ object VpnStateHolder {
             activeProtocol = protocol,
             activeRegionId = regionId,
             activeMtu = mtu,
+            isFullTunnel = isFullTunnel,
+            isFailoverRunning = false,
             errorMessage = null
         )
     }
@@ -56,6 +61,7 @@ object VpnStateHolder {
             it.copy(
                 state = TunnelState.DISCONNECTED,
                 connectedSinceMs = 0L,
+                isFailoverRunning = false,
                 errorMessage = null
             )
         }
@@ -66,8 +72,19 @@ object VpnStateHolder {
             it.copy(
                 state = TunnelState.ERROR,
                 connectedSinceMs = 0L,
+                isFailoverRunning = false,
                 errorMessage = message
             )
+        }
+    }
+
+    fun setFailoverRunning(running: Boolean) {
+        _telemetry.update { it.copy(isFailoverRunning = running) }
+    }
+
+    fun updateFullTunnelStats(bytesIn: Long, bytesOut: Long) {
+        _telemetry.update {
+            it.copy(bytesIn = bytesIn, bytesOut = bytesOut)
         }
     }
 
